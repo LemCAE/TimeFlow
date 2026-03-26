@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 
 // 抹茶基调（背景和主文字）
 val StudyPageGreen = Color(0xFFF1F8E9)  // 抹茶浅背景
-val AcademicDeepGreen = Color(0xFF00BCD4) // 深抹茶文字/主色
+val AcademicDeepGreen = Color(0xFF02695B) // 深抹茶文字/主色
 
 // 莫兰迪专注色（任务卡片）
 val MorandiOrange = Color(0xFFFFCC80)    // 暖橙色（固定任务卡片左侧）
@@ -14,6 +14,9 @@ val TimelineGray = Color(0xFFE0E0E0)     // 灰色（时间轴刻度线）
 //
 val HighLightCards = Color(0xFF64FFDA)
 val AddTaskControl = Color(0xFF02695B)
+
+val SecondaryTextGray = Color(0xFF757575) // 用于显示周数等次要信息
+
 
 val MorandiPalette = listOf(
     Color(0xFFE57373), Color(0xFFF06292), Color(0xFFBA68C8), Color(0xFF9575CD), // 红、粉、紫

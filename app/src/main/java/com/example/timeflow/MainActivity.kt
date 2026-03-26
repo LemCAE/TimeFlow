@@ -5,33 +5,52 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.example.timeflow.ui.theme.TimeFlowTheme
 import kotlinx.coroutines.launch
-import java.util.Calendar
-import com.example.timeflow.Task
-import com.example.timeflow.data.TaskDao
 import com.example.timeflow.data.AppDatabase
+import com.example.timeflow.data.TaskDao
+import com.example.timeflow.ui.viewmodel.TimeViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 
 class MainActivity : ComponentActivity() {
-    // MainActivity.kt
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val settingsManager = SettingsManager(this)
-
-        // 1. 初始化数据库和 DAO
         val database = AppDatabase.getDatabase(this)
         val taskDao = database.taskDao()
 
         setContent {
-            val userSettings by settingsManager.settingsFlow.collectAsState(
-                initial = UserSettings(false, AppBgType.SOLID, null, 0.3f, true, 6)
+            // 1. 获取 Context 并初始化 ViewModel
+            val context = LocalContext.current
+
+            // 使用工厂模式创建 ViewModel，因为我们需要传入 settingsManager
+            val timeViewModel: TimeViewModel = viewModel(
+                factory = object : ViewModelProvider.Factory {
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                        return TimeViewModel(application, settingsManager) as T
+                    }
+                }
             )
 
-            // 2. 将数据库中的任务流转化为 State
-            // 这里我们使用 collectAsState，当数据库变化时，UI 会自动刷新
+            // 2. 收集设置流，补全所有缺失的参数默认值
+            val userSettings by settingsManager.settingsFlow.collectAsState(
+                initial = UserSettings(
+                    isDarkMode = false,
+                    bgType = AppBgType.SOLID,
+                    bgUri = null,
+                    maskOpacity = 0.3f,
+                    isBlackMask = true,
+                    defaultStartHour = 6,
+                    showRealTime = false, // ✅ 补齐参数
+                    termStartDate = null  // ✅ 补齐参数
+                )
+            )
+
             val tasks by taskDao.getAllTasks().collectAsState(initial = emptyList())
 
             TimeFlowTheme(darkTheme = userSettings.isDarkMode) {
@@ -41,8 +60,8 @@ class MainActivity : ComponentActivity() {
                     opacity = userSettings.maskOpacity,
                     isBlack = userSettings.isBlackMask
                 ) {
-                    // 3. 将 taskDao 传给导航，方便后续增删改查
-                    AppNavigation(userSettings, settingsManager, tasks, taskDao)
+                    // 3. 将新的 timeViewModel 传下去
+                    AppNavigation(userSettings, settingsManager, tasks, taskDao, timeViewModel)
                 }
             }
         }
@@ -53,29 +72,39 @@ class MainActivity : ComponentActivity() {
 fun AppNavigation(
     userSettings: UserSettings,
     settingsManager: SettingsManager,
-    tasks: List<Task>, // 现在的 tasks 来自数据库
-    taskDao: TaskDao   // 新增参数
+    tasks: List<Task>,
+    taskDao: TaskDao,
+    timeViewModel: TimeViewModel // ✅ 确保传入 ViewModel
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
 
     NavHost(navController = navController, startDestination = "main") {
+        // 1. 主界面
         composable("main") {
             TimeFlowScreen(
-                tasks, userSettings,
-                onTaskClick = { navController.navigate("detail/${it.id}") },
+                tasks = tasks,
+                userSettings = userSettings,
+                viewModel = timeViewModel, // ✅ 传入 ViewModel 驱动 Pager 和 Header
+                onTaskClick = { task -> navController.navigate("detail/${task.id}") },
                 onAddClick = { navController.navigate("add") },
                 onSettingsClick = { navController.navigate("settings") }
             )
         }
 
+        // 2. 添加任务界面 (使用 TaskEditScreen，传入 null 表示新建)
+// 在 AppNavigation 内部
         composable("add") {
+            // 从 ViewModel 获取当前用户正在查看的日期
+            val selectedDate by timeViewModel.selectedDate.collectAsState()
+
             TaskEditScreen(
                 task = null,
+                // ✅ 传入当前页面对应的日期
+                defaultDate = selectedDate,
                 onBack = { navController.popBackStack() },
-                onSave = { newTask ->
+                onSave = { newTask: Task ->
                     scope.launch {
-                        // 自动调整后续任务并存入数据库
                         val adjustedTasks = TaskManager.adjustFollowingTasks(newTask, tasks + newTask)
                         adjustedTasks.forEach { taskDao.insertTask(it) }
                         navController.popBackStack()
@@ -84,16 +113,20 @@ fun AppNavigation(
             )
         }
 
-        composable("detail/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+        // 3. 详情界面
+        composable(
+            "detail/{id}",
+            arguments = listOf(navArgument("id") { type = NavType.LongType })
+        ) { entry ->
             val id = entry.arguments?.getLong("id") ?: 0L
             tasks.find { it.id == id }?.let { task ->
                 TaskDetailScreen(
-                    task,
+                    task = task,
                     onBack = { navController.popBackStack() },
                     onEdit = { navController.navigate("edit/${task.id}") },
                     onDelete = {
                         scope.launch {
-                            taskDao.deleteTask(task) // 从数据库删除
+                            taskDao.deleteTask(task)
                             navController.popBackStack()
                         }
                     }
@@ -101,15 +134,18 @@ fun AppNavigation(
             }
         }
 
-        composable("edit/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+        // 4. 编辑界面 (使用 TaskEditScreen，传入现有 task)
+        composable(
+            "edit/{id}",
+            arguments = listOf(navArgument("id") { type = NavType.LongType })
+        ) { entry ->
             val id = entry.arguments?.getLong("id") ?: 0L
             tasks.find { it.id == id }?.let { task ->
                 TaskEditScreen(
-                    task,
+                    task = task,
                     onBack = { navController.popBackStack() },
                     onSave = { updated ->
                         scope.launch {
-                            // 更新并重新调整逻辑
                             val newTaskList = tasks.map { if (it.id == updated.id) updated else it }
                             val adjustedTasks = TaskManager.adjustFollowingTasks(updated, newTaskList)
                             adjustedTasks.forEach { taskDao.insertTask(it) }
@@ -120,27 +156,14 @@ fun AppNavigation(
             }
         }
 
+        // 5. 设置界面
         composable("settings") {
-            val context = LocalContext.current // 👈 添加这一行获取 Context
             SettingsScreen(
                 settings = userSettings,
                 onDarkChange = { scope.launch { settingsManager.saveDarkMode(it) } },
                 onStartHourChange = { scope.launch { settingsManager.saveDefaultStartHour(it) } },
                 onBgUpdate = { type, uri, op, isB ->
-                    scope.launch {
-                        uri?.let {
-                            try {
-                                // ✅ 修改这里：使用 context.contentResolver
-                                context.contentResolver.takePersistableUriPermission(
-                                    it,
-                                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                )
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                            }
-                        }
-                        settingsManager.saveBgSettings(type, uri, op, isB)
-                    }
+                    scope.launch { settingsManager.saveBgSettings(type, uri, op, isB) }
                 },
                 onBack = { navController.popBackStack() }
             )

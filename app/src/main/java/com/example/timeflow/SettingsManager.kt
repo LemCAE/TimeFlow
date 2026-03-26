@@ -7,18 +7,31 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
+// 定义扩展属性获取 DataStore 实例
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
+/**
+ * 用户设置数据模型
+ */
 data class UserSettings(
     val isDarkMode: Boolean,
     val bgType: AppBgType,
     val bgUri: String?,
     val maskOpacity: Float,
     val isBlackMask: Boolean,
-    val defaultStartHour: Int
+    val defaultStartHour: Int,
+    // ✅ 新增：是否在 Header 显示实时时间
+    val showRealTime: Boolean,
+    // ✅ 新增：学期开学日期（存储时间戳，null 表示未设置）
+    val termStartDate: Long?
 )
 
+/**
+ * 设置管理器：负责 DataStore 的读写逻辑
+ */
 class SettingsManager(private val context: Context) {
+
+    // --- 定义所有设置项的 Key ---
     private val DARK_MODE = booleanPreferencesKey("dark_mode")
     private val BG_TYPE = stringPreferencesKey("bg_type")
     private val BG_URI = stringPreferencesKey("bg_uri")
@@ -26,6 +39,13 @@ class SettingsManager(private val context: Context) {
     private val IS_BLACK_MASK = booleanPreferencesKey("is_black_mask")
     private val START_HOUR = intPreferencesKey("start_hour")
 
+    // ✅ 新增 Key
+    private val SHOW_REAL_TIME = booleanPreferencesKey("show_real_time")
+    private val TERM_START_DATE = longPreferencesKey("term_start_date")
+
+    /**
+     * 提供一个 Flow，实时监听设置的变化
+     */
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
         UserSettings(
             isDarkMode = p[DARK_MODE] ?: false,
@@ -37,9 +57,15 @@ class SettingsManager(private val context: Context) {
             bgUri = p[BG_URI],
             maskOpacity = p[MASK_OPACITY] ?: 0.3f,
             isBlackMask = p[IS_BLACK_MASK] ?: true,
-            defaultStartHour = p[START_HOUR] ?: 6
+            defaultStartHour = p[START_HOUR] ?: 6,
+
+            // ✅ 新增字段的读取逻辑（设置默认值）
+            showRealTime = p[SHOW_REAL_TIME] ?: false,
+            termStartDate = p[TERM_START_DATE] // 可为空，不设默认值
         )
     }
+
+    // --- 各种保存方法 ---
 
     suspend fun saveDarkMode(enabled: Boolean) {
         context.dataStore.edit { it[DARK_MODE] = enabled }
@@ -47,6 +73,22 @@ class SettingsManager(private val context: Context) {
 
     suspend fun saveDefaultStartHour(hour: Int) {
         context.dataStore.edit { it[START_HOUR] = hour }
+    }
+
+    // ✅ 新增：保存实时时间开关
+    suspend fun saveShowRealTime(enabled: Boolean) {
+        context.dataStore.edit { it[SHOW_REAL_TIME] = enabled }
+    }
+
+    // ✅ 新增：保存开学日期（传入 null 则移除该记录）
+    suspend fun saveTermStartDate(timestamp: Long?) {
+        context.dataStore.edit { preferences ->
+            if (timestamp == null) {
+                preferences.remove(TERM_START_DATE)
+            } else {
+                preferences[TERM_START_DATE] = timestamp
+            }
+        }
     }
 
     suspend fun saveBgSettings(type: AppBgType, uri: Uri?, opacity: Float, isBlack: Boolean) {

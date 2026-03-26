@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,114 +22,245 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.timeflow.ui.theme.AcademicDeepGreen
 import com.example.timeflow.ui.theme.AddTaskControl
 import com.example.timeflow.ui.theme.HighLightCards
+import com.example.timeflow.ui.theme.SecondaryTextGray
+import com.example.timeflow.ui.viewmodel.TimeViewModel
 import java.text.SimpleDateFormat
 import java.util.*
 
 val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TimeFlowHeader(
+    selectedDate: Calendar,      // 当前 Pager 选中的日期（来自 ViewModel）
+    termStartDate: Calendar?,    // 开学日期（来自 settingsManager）
+    showRealTime: Boolean,       // 是否显示实时时间（来自 settingsManager）
+    currentTime: Long,           // 系统当前时间戳（来自 ViewModel，每秒刷新）
+    onSettingsClick: () -> Unit, // 点击设置按钮
+    onTitleClick: () -> Unit     // 点击整个区域弹出日历
+) {
+    val dateFormat = SimpleDateFormat("M月d日 EEEE", Locale.CHINESE)
+    val timeFormat = SimpleDateFormat("HH:mm", Locale.CHINESE)
+
+    // 计算当前是第几周
+    val weekNumber = termStartDate?.let { start ->
+        val diff = selectedDate.timeInMillis - start.timeInMillis
+        val days = diff / (24 * 3600000L)
+        if (days >= 0) (days / 7 + 1).toInt() else null
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 26.dp, vertical = 32.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable { onTitleClick() } // 点击弹出日历
+        ) {
+            // 第一行：应用主标题
+            Text(
+                text = "TimeFlow",
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface // 使用你定义的深青色
+                )
+            )
+
+            // 第二行：日期 + 周数 + (可选) 时间
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(top = 4.dp)
+            ) {
+                // 基础日期
+                Text(
+                    text = dateFormat.format(selectedDate.time),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+
+                // 如果设置了开学日期，显示周数
+                weekNumber?.let {
+                    Text(
+                        text = " · 第${it}周",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = SecondaryTextGray,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+
+                // 如果开启了显示时间开关
+                if (showRealTime) {
+                    Text(
+                        text = " · ${timeFormat.format(currentTime)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AcademicDeepGreen,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+
+                // 下拉小箭头图标，提示可以点击
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "选择日期",
+                    tint = SecondaryTextGray,
+                    modifier = Modifier.size(18.dp).padding(start = 4.dp)
+                )
+            }
+        }
+
+        // 设置按钮（原来在 TopAppBar 上的）
+        IconButton(onClick = onSettingsClick) {
+            Icon(Icons.Default.Settings, contentDescription = "设置")
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TimeFlowScreen(
     tasks: List<Task>,
     userSettings: UserSettings,
+    viewModel: TimeViewModel,
     onTaskClick: (Task) -> Unit,
-    onAddClick: () -> Unit,
+    onAddClick: () -> Unit, // 👈 确保这个回调被正确触发
     onSettingsClick: () -> Unit
 ) {
-    // 1. 自动刷新逻辑：每分钟获取一次当前系统时间
-    var currentTime by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            currentTime = System.currentTimeMillis()
-            // 60秒延迟
-            kotlinx.coroutines.delay(60_000)
+    val selectedDate by viewModel.selectedDate.collectAsState()
+    val currentTime by viewModel.currentTime.collectAsState()
+
+    // 1. Pager 状态：设置 20000 页，初始在中间
+    val initialPage = 10000
+    val pagerState = rememberPagerState(initialPage = initialPage) { 20000 }
+
+    // 2. 联动逻辑：滑动翻页时更新标题日期
+    LaunchedEffect(pagerState.currentPage) {
+        val calendar = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, pagerState.currentPage - initialPage)
         }
+        viewModel.updateSelectedDate(calendar)
+    }
+
+    val termStartCalendar = userSettings.termStartDate?.let {
+        Calendar.getInstance().apply { timeInMillis = it }
     }
 
     Scaffold(
-        containerColor = Color.Transparent,
+        containerColor = Color.Transparent, // 保持透明以显示自定义背景
         contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
-            TopAppBar(
-                title = { Text("TimeFlow", fontWeight = FontWeight.Bold) },
-                actions = {
-                    IconButton(onClick = onSettingsClick) { Icon(Icons.Default.Settings, "设置") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+            TimeFlowHeader(
+                selectedDate = selectedDate,
+                termStartDate = termStartCalendar,
+                showRealTime = userSettings.showRealTime,
+                currentTime = currentTime,
+                onSettingsClick = onSettingsClick,
+                onTitleClick = {
+                    // 预留：日历选择器
+                }
             )
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = onAddClick,
-                containerColor = AddTaskControl,
+                onClick = onAddClick, // 👈 修复闪退：确保这里调用了传入的点击事件
+                containerColor = AddTaskControl, // 使用你定义的颜色
                 shape = CircleShape
             ) {
                 Icon(Icons.Default.Add, "添加任务")
             }
         }
     ) { p ->
-        Row(Modifier.padding(p).fillMaxSize()) {
-            // 2. 将 currentTime 传给时间轴，用于绘制那条红色的指示线
-            VerticalTimelineBar(tasks, userSettings, Modifier.weight(0.18f), currentTime)
+        // 3. 页面主体：无限滑动的 Pager
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.padding(p).fillMaxSize()
+        ) { pageIndex ->
+            // 1. 计算当前页代表的具体日期
+            val dateOfPage = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, pageIndex - initialPage)
+            }
 
-            LazyColumn(
-                Modifier.weight(0.82f).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(tasks) { task ->
-                    // 3. 判断当前时间是否在任务的开始和结束时间之间
-                    val isCurrentTask = currentTime in task.startTime until task.endTime
+            // 2. 数据过滤：只显示属于该日期的任务
+            val tasksForDay = tasks.filter { task ->
+                val taskCal = Calendar.getInstance().apply { timeInMillis = task.startTime }
+                taskCal.get(Calendar.YEAR) == dateOfPage.get(Calendar.YEAR) &&
+                        taskCal.get(Calendar.DAY_OF_YEAR) == dateOfPage.get(Calendar.DAY_OF_YEAR)
+            }
 
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onTaskClick(task) }
-                            // 4. 如果是当前任务，增加一个 2dp 的主色调边框
-                            .then(
-                                if (isCurrentTask) Modifier.border(
-                                    width = 1.dp,
-                                    color = task.taskColor.copy(alpha = 0.65f),
-                                    shape = RoundedCornerShape(12.dp)
-                                ) else Modifier
+            // 3. 渲染单日内容
+            Row(Modifier.fillMaxSize()) {
+                // ✅ 核心修改：传入 pageDate
+                // 这样时间轴才知道这一页是“哪一天”，从而正确计算任务的 Y 轴高度
+                VerticalTimelineBar(
+                    tasks = tasksForDay,
+                    userSettings = userSettings,
+                    modifier = Modifier.weight(0.18f),
+                    currentTime = currentTime,
+                    pageDate = dateOfPage // 👈 加上这一行
+                )
+
+                LazyColumn(
+                    Modifier.weight(0.82f).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(tasksForDay) { task ->
+                        // 判断逻辑保持不变
+                        val isToday = dateOfPage.get(Calendar.DAY_OF_YEAR) == Calendar.getInstance().get(Calendar.DAY_OF_YEAR) &&
+                                dateOfPage.get(Calendar.YEAR) == Calendar.getInstance().get(Calendar.YEAR)
+
+                        val isCurrentTask = isToday && currentTime in task.startTime until task.endTime
+
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onTaskClick(task) }
+                                .then(
+                                    if (isCurrentTask) Modifier.border(
+                                        width = 1.dp,
+                                        color = Color(task.color).copy(alpha = 0.65f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) else Modifier
+                                ),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isCurrentTask) {
+                                    Color(task.color).copy(alpha = 0.3f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                }
                             ),
-                        colors = CardDefaults.cardColors(
-                            // 5. 如果是当前任务，背景色稍微亮一点（PrimaryContainer）
-                            containerColor = if (isCurrentTask) {
-                                task.taskColor.copy(alpha = 0.3f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                            }
-                        ),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Row(Modifier.height(IntrinsicSize.Min)) {
-                            Box(
-                                Modifier
-                                    .width(6.dp)
-                                    .fillMaxHeight()
-                                    .background(Color(task.color)) // 这里的 task.color 是 Int，转为 Color
-                            )
-                            Column(Modifier.padding(16.dp)) {
-                                Text(
-                                    text = task.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    // 6. 如果是当前任务，标题文字也使用主色调
-                                    color = MaterialTheme.colorScheme.onSurface
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            // ... 内部 Row 和 Column 逻辑保持不变 ...
+                            Row(Modifier.height(IntrinsicSize.Min)) {
+                                Box(
+                                    Modifier
+                                        .width(6.dp)
+                                        .fillMaxHeight()
+                                        .background(Color(task.color))
                                 )
-                                Text(
-                                    text = "${formatter.format(Date(task.startTime))} - ${formatter.format(Date(task.endTime))}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (task.description.isNotEmpty()) {
+                                Column(Modifier.padding(16.dp)) {
                                     Text(
-                                        text = task.description,
+                                        text = task.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val formatter = SimpleDateFormat("HH:mm", Locale.CHINESE)
+                                    Text(
+                                        text = "${formatter.format(Date(task.startTime))} - ${formatter.format(Date(task.endTime))}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (task.description.isNotEmpty()) {
+                                        Text(
+                                            text = task.description,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -140,15 +273,28 @@ fun TimeFlowScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TaskEditScreen(task: Task?, onBack: () -> Unit, onSave: (Task) -> Unit) {
+fun TaskEditScreen(task: Task?, onBack: () -> Unit, onSave: (Task) -> Unit,defaultDate: Calendar = Calendar.getInstance()) {
     var name by remember { mutableStateOf(task?.name ?: "") }
     var desc by remember { mutableStateOf(task?.description ?: "") }
     var selectedColor by remember { mutableStateOf(task?.taskColor ?: MorandiPalette[0]) }
     var duration by remember { mutableStateOf(task?.durationMinutes?.toString() ?: "45") }
     var isFixed by remember { mutableStateOf(task?.isFixed ?: false) }
 
-    val calendar = Calendar.getInstance().apply {
-        timeInMillis = task?.startTime ?: System.currentTimeMillis()
+    val calendar = remember {
+        Calendar.getInstance().apply {
+            if (task != null) {
+                timeInMillis = task.startTime
+            } else {
+                // 使用选中页面的 年/月/日
+                set(Calendar.YEAR, defaultDate.get(Calendar.YEAR))
+                set(Calendar.MONTH, defaultDate.get(Calendar.MONTH))
+                set(Calendar.DAY_OF_MONTH, defaultDate.get(Calendar.DAY_OF_MONTH))
+                // 小时和分钟可以保留当前系统时间，或者设为默认起始小时
+                val now = Calendar.getInstance()
+                set(Calendar.HOUR_OF_DAY, now.get(Calendar.HOUR_OF_DAY))
+                set(Calendar.MINUTE, now.get(Calendar.MINUTE))
+            }
+        }
     }
     var showTimePicker by remember { mutableStateOf(false) }
     val timePickerState = rememberTimePickerState(

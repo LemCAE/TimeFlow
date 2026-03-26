@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -46,34 +47,32 @@ fun VerticalTimelineBar(
     tasks: List<Task>,
     userSettings: UserSettings,
     modifier: Modifier,
-    currentTime: Long
+    currentTime: Long,
+    pageDate: Calendar // ✅ 已正确接收当前页面的日期
 ) {
-    // 1. 获取主题文字颜色
     val themeTextColor = MaterialTheme.colorScheme.onSurface.toArgb()
 
-    // 2. 统一时间轴起始计算逻辑
-    val todayStart = Calendar.getInstance().apply {
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
+    // 1. 【关键修复】根据 pageDate 计算该页面当天的凌晨 0 点
+    val pageStart = remember(pageDate) {
+        (pageDate.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
 
     val defaultStartHour = userSettings.defaultStartHour
+    // 计算该页面所有任务中最早的一个，用来决定起始显示位置
     val earliestTaskHour = tasks.minByOrNull { it.startTime }?.let {
         val cal = Calendar.getInstance().apply { timeInMillis = it.startTime }
         cal.get(Calendar.HOUR_OF_DAY) - 1
     } ?: defaultStartHour
 
-    // 最终确定的显示起始小时和总跨度
     val displayStartHour = minOf(defaultStartHour, earliestTaskHour).coerceAtLeast(0)
-    val displayStart = todayStart + displayStartHour * 3600000L
-    // 计算从起始小时到当天结束的总毫秒数
+    // 整个时间轴相对于该页面凌晨的起始偏移
+    val displayStartTimestamp = pageStart + displayStartHour * 3600000L
     val totalDuration = (24 * 3600000L - displayStartHour * 3600000L).toFloat()
-
-    // 3. 计算红线相对于整体时间轴的比例位置
-    val currentOffset = (currentTime - displayStart).toFloat()
-    val redLineProgress = (currentOffset / totalDuration).coerceIn(0f, 1f)
 
     Canvas(modifier.fillMaxHeight().padding(vertical = 16.dp)) {
         val centerX = size.width / 2
@@ -86,7 +85,7 @@ fun VerticalTimelineBar(
             strokeWidth = 1.dp.toPx()
         )
 
-        // 绘制时间刻度文字和刻度线
+        // 2. 绘制时间刻度
         drawIntoCanvas { canvas ->
             val paint = android.graphics.Paint().apply {
                 color = themeTextColor
@@ -95,11 +94,10 @@ fun VerticalTimelineBar(
                 alpha = 180
                 isAntiAlias = true
             }
-            // 每 2 小时画一个刻度
             for (hour in displayStartHour..24 step 2) {
-                val hourTime = todayStart + hour * 3600000L
-                val timeOffset = (hourTime - displayStart).toFloat()
-                if (timeOffset in 0f..totalDuration) {
+                val hourTime = pageStart + hour * 3600000L
+                val timeOffset = (hourTime - displayStartTimestamp).toFloat()
+                if (timeOffset >= 0f && timeOffset <= totalDuration) {
                     val y = (timeOffset / totalDuration) * size.height
                     canvas.nativeCanvas.drawText(String.format("%02d", hour % 24), centerX, y - 10f, paint)
                     drawLine(
@@ -112,12 +110,14 @@ fun VerticalTimelineBar(
             }
         }
 
-        // 绘制任务色块（显示在时间轴上的小方块）
+        // 3. 绘制任务色块
         tasks.forEach { task ->
-            val taskTimeOffset = (task.startTime - displayStart).toFloat()
+            // 计算任务相对于【当前页面起始时间】的偏移
+            val taskTimeOffset = (task.startTime - displayStartTimestamp).toFloat()
             val topRatio = taskTimeOffset / totalDuration
             val heightRatio = (task.durationMinutes * 60000f) / totalDuration
 
+            // 只有当任务在当前显示范围内时才绘制
             if (topRatio in 0f..1f) {
                 drawRoundRect(
                     color = Color(task.color).copy(alpha = 0.8f),
@@ -128,26 +128,30 @@ fun VerticalTimelineBar(
             }
         }
 
-// ✅ 4. 新增：绘制指示当前时间的红色横线
-        val yRedLine = redLineProgress * size.height
+        // 4. 【关键修复】红线逻辑：只有翻到“今天”这一页时才画红线
+        val now = Calendar.getInstance()
+        val isTodayPage = pageDate.get(Calendar.YEAR) == now.get(Calendar.YEAR) &&
+                pageDate.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)
 
-// 🛠️ 修改这里：将横线的绘制范围局限在中心线附近
-        val redLineWidth = 10.dp.toPx() // ✅ 定义红线向两边扩展的宽度（例如 20dp）
+        if (isTodayPage) {
+            val currentOffset = (currentTime - displayStartTimestamp).toFloat()
+            val redLineProgress = (currentOffset / totalDuration).coerceIn(0f, 1f)
+            val yRedLine = redLineProgress * size.height
+            val redLineWidth = 10.dp.toPx()
 
-        drawLine(
-            color = Color.Red,
-            // 🛠️ 修改 start 和 end 的 X 坐标，让它从中心向两边扩展
-            start = Offset(centerX - redLineWidth / 2, yRedLine),
-            end = Offset(centerX + redLineWidth / 2, yRedLine),
-            strokeWidth = 1.dp.toPx() // ✅ 保留你之前改细的 strokeWidth
-        )
-
-// 绘制左侧的小圆点（增强视觉指引）
-// 你可以选择保留它，也可以删掉它。如果保留，建议把它移到红线的起始点或终点
-        drawCircle(
-            color = Color.Red,
-            radius = 1.dp.toPx(),
-            center = Offset(centerX, yRedLine) // 小圆点依然在中心线上
-        )
+            // 绘制红线
+            drawLine(
+                color = Color.Red,
+                start = Offset(centerX - redLineWidth / 2, yRedLine),
+                end = Offset(centerX + redLineWidth / 2, yRedLine),
+                strokeWidth = 1.dp.toPx()
+            )
+            // 绘制中心小红点
+            drawCircle(
+                color = Color.Red,
+                radius = 1.5.dp.toPx(),
+                center = Offset(centerX, yRedLine)
+            )
+        }
     }
 }

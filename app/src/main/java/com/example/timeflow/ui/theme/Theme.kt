@@ -16,7 +16,10 @@ private val DarkColorScheme = darkColorScheme(
     primary = AcademicDeepGreen,
     secondary = MorandiBlue,
     tertiary = MorandiOrange,
-    background = Color(0xFF121212) // 深色背景
+    background = Color(0xFF121212), // 深色背景
+    onPrimary = Color.White,             // 影响：按钮上的文字
+    primaryContainer = AddTaskControl,    // 影响：FAB (加号按钮) 的背景
+    onPrimaryContainer = Color.White,    // 影响：FAB 里的加号图标颜色
 )
 
 // 定义浅色模式下的颜色（我们的清新绿方案）
