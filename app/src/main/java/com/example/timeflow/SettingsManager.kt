@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.map
 // 定义扩展属性获取 DataStore 实例
 private val Context.dataStore by preferencesDataStore(name = "settings")
 
+private val SHOW_WEEK_NUMBER = booleanPreferencesKey("show_week_number")
+private val TERM_START_DATE = longPreferencesKey("term_start_date")
+
 /**
  * 用户设置数据模型
  */
@@ -20,10 +23,9 @@ data class UserSettings(
     val maskOpacity: Float,
     val isBlackMask: Boolean,
     val defaultStartHour: Int,
-    // ✅ 新增：是否在 Header 显示实时时间
     val showRealTime: Boolean,
-    // ✅ 新增：学期开学日期（存储时间戳，null 表示未设置）
-    val termStartDate: Long?
+    val showWeekNumber: Boolean = true,
+    val termStartDate: Long? = null
 )
 
 /**
@@ -61,7 +63,8 @@ class SettingsManager(private val context: Context) {
 
             // ✅ 新增字段的读取逻辑（设置默认值）
             showRealTime = p[SHOW_REAL_TIME] ?: false,
-            termStartDate = p[TERM_START_DATE] // 可为空，不设默认值
+            termStartDate = p[TERM_START_DATE], // 可为空，不设默认值
+            showWeekNumber = p[SHOW_WEEK_NUMBER] ?: true
         )
     }
 
@@ -90,6 +93,11 @@ class SettingsManager(private val context: Context) {
             }
         }
     }
+
+    suspend fun saveShowWeekNumber(enabled: Boolean) {
+        context.dataStore.edit { it[SHOW_WEEK_NUMBER] = enabled }
+    }
+
 
     suspend fun saveBgSettings(type: AppBgType, uri: Uri?, opacity: Float, isBlack: Boolean) {
         context.dataStore.edit {

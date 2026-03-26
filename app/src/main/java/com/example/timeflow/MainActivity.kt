@@ -16,6 +16,25 @@ import com.example.timeflow.data.TaskDao
 import com.example.timeflow.ui.viewmodel.TimeViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+// 如果你用的是 Coil 官方库：
+import coil.compose.AsyncImage
+import android.net.Uri  // ✅ 必须添加这一行
+import android.content.Intent // 用于后续修复权限问题'
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,99 +93,153 @@ fun AppNavigation(
     settingsManager: SettingsManager,
     tasks: List<Task>,
     taskDao: TaskDao,
-    timeViewModel: TimeViewModel // ✅ 确保传入 ViewModel
+    timeViewModel: TimeViewModel
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
 
-    NavHost(navController = navController, startDestination = "main") {
-        // 1. 主界面
-        composable("main") {
-            TimeFlowScreen(
-                tasks = tasks,
-                userSettings = userSettings,
-                viewModel = timeViewModel, // ✅ 传入 ViewModel 驱动 Pager 和 Header
-                onTaskClick = { task -> navController.navigate("detail/${task.id}") },
-                onAddClick = { navController.navigate("add") },
-                onSettingsClick = { navController.navigate("settings") }
-            )
-        }
+    // 外层包裹全局背景
+    Box(modifier = Modifier.fillMaxSize()) {
 
-        // 2. 添加任务界面 (使用 TaskEditScreen，传入 null 表示新建)
-// 在 AppNavigation 内部
-        composable("add") {
-            // 从 ViewModel 获取当前用户正在查看的日期
-            val selectedDate by timeViewModel.selectedDate.collectAsState()
-
-            TaskEditScreen(
-                task = null,
-                // ✅ 传入当前页面对应的日期
-                defaultDate = selectedDate,
-                onBack = { navController.popBackStack() },
-                onSave = { newTask: Task ->
-                    scope.launch {
-                        val adjustedTasks = TaskManager.adjustFollowingTasks(newTask, tasks + newTask)
-                        adjustedTasks.forEach { taskDao.insertTask(it) }
-                        navController.popBackStack()
-                    }
+        // --- 1. 背景层 ---
+        when (userSettings.bgType) {
+            AppBgType.IMAGE -> {
+                if (!userSettings.bgUri.isNullOrEmpty()) {
+                    AsyncImage(
+                        model = Uri.parse(userSettings.bgUri), // ✅ 确保重新解析回 Uri
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
                 }
-            )
-        }
-
-        // 3. 详情界面
-        composable(
-            "detail/{id}",
-            arguments = listOf(navArgument("id") { type = NavType.LongType })
-        ) { entry ->
-            val id = entry.arguments?.getLong("id") ?: 0L
-            tasks.find { it.id == id }?.let { task ->
-                TaskDetailScreen(
-                    task = task,
-                    onBack = { navController.popBackStack() },
-                    onEdit = { navController.navigate("edit/${task.id}") },
-                    onDelete = {
-                        scope.launch {
-                            taskDao.deleteTask(task)
-                            navController.popBackStack()
-                        }
-                    }
-                )
+            }
+            AppBgType.SOLID -> {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+            }
+            // ✅ 补全 GRADIENT 分支，防止报错 :86
+            AppBgType.GRADIENT -> {
+                // 暂时给个纯色或者默认渐变，防止崩溃
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primaryContainer))
             }
         }
 
-        // 4. 编辑界面 (使用 TaskEditScreen，传入现有 task)
-        composable(
-            "edit/{id}",
-            arguments = listOf(navArgument("id") { type = NavType.LongType })
-        ) { entry ->
-            val id = entry.arguments?.getLong("id") ?: 0L
-            tasks.find { it.id == id }?.let { task ->
+        // --- 2. 遮罩层 ---
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (userSettings.isBlackMask) Color.Black.copy(alpha = userSettings.maskOpacity)
+                    else Color.White.copy(alpha = userSettings.maskOpacity)
+                )
+        )
+
+        // --- 3. 导航层 ---
+        NavHost(
+            navController = navController,
+            startDestination = "main",
+            modifier = Modifier.fillMaxSize()
+        ) {
+            // 主页
+            composable("main") {
+                TimeFlowScreen(
+                    tasks = tasks,
+                    userSettings = userSettings,
+                    viewModel = timeViewModel,
+                    onTaskClick = { task -> navController.navigate("detail/${task.id}") },
+                    onAddClick = { navController.navigate("add") },
+                    onSettingsClick = { navController.navigate("settings") }
+                )
+            }
+
+            // 添加页
+            composable("add") {
+                val selectedDate by timeViewModel.selectedDate.collectAsState()
                 TaskEditScreen(
-                    task = task,
+                    task = null,
+                    defaultDate = selectedDate,
                     onBack = { navController.popBackStack() },
-                    onSave = { updated ->
+                    onSave = { newTask ->
                         scope.launch {
-                            val newTaskList = tasks.map { if (it.id == updated.id) updated else it }
-                            val adjustedTasks = TaskManager.adjustFollowingTasks(updated, newTaskList)
+                            val adjustedTasks = TaskManager.adjustFollowingTasks(newTask, tasks + newTask)
                             adjustedTasks.forEach { taskDao.insertTask(it) }
                             navController.popBackStack()
                         }
                     }
                 )
             }
-        }
 
-        // 5. 设置界面
-        composable("settings") {
-            SettingsScreen(
-                settings = userSettings,
-                onDarkChange = { scope.launch { settingsManager.saveDarkMode(it) } },
-                onStartHourChange = { scope.launch { settingsManager.saveDefaultStartHour(it) } },
-                onBgUpdate = { type, uri, op, isB ->
-                    scope.launch { settingsManager.saveBgSettings(type, uri, op, isB) }
-                },
-                onBack = { navController.popBackStack() }
-            )
+            // 详情页
+            composable(
+                "detail/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.LongType })
+            ) { entry ->
+                val id = entry.arguments?.getLong("id") ?: 0L
+                tasks.find { it.id == id }?.let { task ->
+                    TaskDetailScreen(
+                        task = task,
+                        onBack = { navController.popBackStack() },
+                        onEdit = { navController.navigate("edit/${task.id}") },
+                        onDelete = {
+                            scope.launch {
+                                taskDao.deleteTask(task)
+                                navController.popBackStack()
+                            }
+                        }
+                    )
+                }
+            }
+
+            // 编辑页
+            composable(
+                "edit/{id}",
+                arguments = listOf(navArgument("id") { type = NavType.LongType })
+            ) { entry ->
+                val id = entry.arguments?.getLong("id") ?: 0L
+                tasks.find { it.id == id }?.let { task ->
+                    TaskEditScreen(
+                        task = task,
+                        onBack = { navController.popBackStack() },
+                        onSave = { updated ->
+                            scope.launch {
+                                val newTaskList = tasks.map { if (it.id == updated.id) updated else it }
+                                val adjustedTasks = TaskManager.adjustFollowingTasks(updated, newTaskList)
+                                adjustedTasks.forEach { taskDao.insertTask(it) }
+                                navController.popBackStack()
+                            }
+                        }
+                    )
+                }
+            }
+
+            // 设置页
+// MainActivity.kt 里的 AppNavigation 内部
+            composable("settings") {
+                val context = LocalContext.current // ✅ 获取 Context 用于申请权限
+                SettingsScreen(
+                    settings = userSettings,
+                    onDarkChange = { scope.launch { settingsManager.saveDarkMode(it) } },
+                    onStartHourChange = { scope.launch { settingsManager.saveDefaultStartHour(it) } },
+                    onBgUpdate = { type, uri, op, isB ->
+                        scope.launch {
+                            // ✅ 核心修复：如果是图片类型且 URI 不为空，锁定永久访问权限
+                            if (type == AppBgType.IMAGE && uri != null) {
+                                try {
+                                    context.contentResolver.takePersistableUriPermission(
+                                        uri,
+                                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    )
+                                } catch (e: Exception) {
+                                    e.printStackTrace() // 防止某些特殊 URI 导致崩溃
+                                }
+                            }
+                            settingsManager.saveBgSettings(type, uri, op, isB)
+                        }
+                    },
+                    onWeekDisplayChange = { scope.launch { settingsManager.saveShowWeekNumber(it) } },
+                    onTermStartUpdate = { scope.launch { settingsManager.saveTermStartDate(it) } },
+                    onBack = { navController.popBackStack() }
+                )
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.example.timeflow
 
+import android.R.attr.showWeekNumber
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.timeflow.ui.theme.AcademicDeepGreen
@@ -31,70 +33,96 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+// 建议写在 TimeFlowHeader 附近
+fun getWeekString(current: Calendar, startTimestamp: Long?): String {
+    if (startTimestamp == null) return ""
+
+    // 将起始时间对齐到那一周的周一凌晨
+    val startCal = Calendar.getInstance().apply {
+        timeInMillis = startTimestamp
+        set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+        set(Calendar.HOUR_OF_DAY, 0)
+    }
+
+    val diffMillis = current.timeInMillis - startCal.timeInMillis
+    if (diffMillis < 0) return "开学前"
+
+    val weeks = (diffMillis / (7 * 24 * 3600000L)).toInt() + 1
+    return "第 $weeks 周"
+}
+
 
 @Composable
 fun TimeFlowHeader(
-    selectedDate: Calendar,      // 当前 Pager 选中的日期（来自 ViewModel）
-    termStartDate: Calendar?,    // 开学日期（来自 settingsManager）
-    showRealTime: Boolean,       // 是否显示实时时间（来自 settingsManager）
-    currentTime: Long,           // 系统当前时间戳（来自 ViewModel，每秒刷新）
-    onSettingsClick: () -> Unit, // 点击设置按钮
-    onTitleClick: () -> Unit     // 点击整个区域弹出日历
+    selectedDate: Calendar,
+    termStartDate: Calendar?,    // ✅ 修改为 Calendar?，由 Screen 传进来
+    showRealTime: Boolean,
+    showWeekNumber: Boolean,      // ✅ 确保参数列表里有这个开关
+    currentTime: Long,
+    onSettingsClick: () -> Unit,
+    onTitleClick: () -> Unit
 ) {
     val dateFormat = SimpleDateFormat("M月d日 EEEE", Locale.CHINESE)
     val timeFormat = SimpleDateFormat("HH:mm", Locale.CHINESE)
 
-    // 计算当前是第几周
-    val weekNumber = termStartDate?.let { start ->
-        val diff = selectedDate.timeInMillis - start.timeInMillis
-        val days = diff / (24 * 3600000L)
-        if (days >= 0) (days / 7 + 1).toInt() else null
-    }
+    // ✅ 周数计算逻辑（统一放在这里或调用 getWeekString）
+    val weekString = termStartDate?.let { start ->
+        // 克隆一份防止修改原对象
+        val s = start.clone() as Calendar
+        // 强制对齐到周一基准（可选，视你学校习惯而定）
+        s.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+        s.set(Calendar.HOUR_OF_DAY, 0)
+
+        val diff = selectedDate.timeInMillis - s.timeInMillis
+        val weeks = (diff / (7 * 24 * 3600000L)).toInt() + 1
+        if (weeks >= 1) "第 $weeks 周" else "开学前"
+    } ?: ""
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 26.dp, vertical = 32.dp),
+            .padding(
+                start = 26.dp,    // 左间距
+                end = 26.dp,      // 右间距
+                top = 48.dp,      // 👈 这里单独控制标题距离手机顶部的距离（调大或调小）
+                bottom = 8.dp    // 👈 这里单独控制标题距离下方时间轴的距离
+            ),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(
             modifier = Modifier
                 .weight(1f)
-                .clickable { onTitleClick() } // 点击弹出日历
+                .clickable { onTitleClick() }
         ) {
-            // 第一行：应用主标题
             Text(
                 text = "TimeFlow",
                 style = MaterialTheme.typography.headlineMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface // 使用你定义的深青色
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             )
 
-            // 第二行：日期 + 周数 + (可选) 时间
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(top = 4.dp)
             ) {
-                // 基础日期
                 Text(
                     text = dateFormat.format(selectedDate.time),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
 
-                // 如果设置了开学日期，显示周数
-                weekNumber?.let {
+                // ✅ 修复点：显示周数
+                if (showWeekNumber && weekString.isNotEmpty()) {
                     Text(
-                        text = " · 第${it}周",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SecondaryTextGray,
+                        text = " · $weekString",
+                        style = MaterialTheme.typography.bodyMedium, // 建议统一用 bodyMedium 比较整齐
+                        color = SecondaryTextGray, // 建议用灰色，主日期用深色
                         modifier = Modifier.padding(start = 8.dp)
                     )
                 }
 
-                // 如果开启了显示时间开关
                 if (showRealTime) {
                     Text(
                         text = " · ${timeFormat.format(currentTime)}",
@@ -104,7 +132,6 @@ fun TimeFlowHeader(
                     )
                 }
 
-                // 下拉小箭头图标，提示可以点击
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = "选择日期",
@@ -114,9 +141,8 @@ fun TimeFlowHeader(
             }
         }
 
-        // 设置按钮（原来在 TopAppBar 上的）
         IconButton(onClick = onSettingsClick) {
-            Icon(Icons.Default.Settings, contentDescription = "设置")
+            Icon(Icons.Default.Settings, contentDescription = "设置",tint = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
@@ -151,18 +177,18 @@ fun TimeFlowScreen(
     }
 
     Scaffold(
-        containerColor = Color.Transparent, // 保持透明以显示自定义背景
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        containerColor = Color.Transparent,
         topBar = {
             TimeFlowHeader(
                 selectedDate = selectedDate,
+                // ✅ 修复：这里直接传我们上面刚转换好的 Calendar 对象
                 termStartDate = termStartCalendar,
+
                 showRealTime = userSettings.showRealTime,
+                showWeekNumber = userSettings.showWeekNumber, // 👈 现在这里不会报 Type mismatch 了
                 currentTime = currentTime,
                 onSettingsClick = onSettingsClick,
-                onTitleClick = {
-                    // 预留：日历选择器
-                }
+                onTitleClick = { /* 日历逻辑 */ }
             )
         },
         floatingActionButton = {
@@ -199,13 +225,13 @@ fun TimeFlowScreen(
                 VerticalTimelineBar(
                     tasks = tasksForDay,
                     userSettings = userSettings,
-                    modifier = Modifier.weight(0.18f),
+                    modifier = Modifier.weight(0.1f),
                     currentTime = currentTime,
                     pageDate = dateOfPage // 👈 加上这一行
                 )
 
                 LazyColumn(
-                    Modifier.weight(0.82f).padding(16.dp),
+                    Modifier.weight(0.82f).padding(5.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(tasksForDay) { task ->
@@ -247,18 +273,20 @@ fun TimeFlowScreen(
                                     Text(
                                         text = task.name,
                                         style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     val formatter = SimpleDateFormat("HH:mm", Locale.CHINESE)
                                     Text(
-                                        text = "${formatter.format(Date(task.startTime))} - ${formatter.format(Date(task.endTime))}",
+                                        text = "${formatter.format(Date(task.startTime))} - ${formatter.format(Date(task.endTime))} · ${task.durationMinutes}分钟",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (task.description.isNotEmpty()) {
                                         Text(
                                             text = task.description,
-                                            style = MaterialTheme.typography.bodySmall
+                                            style = MaterialTheme.typography.bodySmall ,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -309,7 +337,7 @@ fun TaskEditScreen(task: Task?, onBack: () -> Unit, onSave: (Task) -> Unit,defau
                 title = {
                     Text("TimeFlow", color = MaterialTheme.colorScheme.onSurface)
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.Close, "取消") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.Close, "取消",tint = MaterialTheme.colorScheme.onSurface) } },
 // Screens.kt 内部的 onSave 点击事件
                 actions = {
                     Button(onClick = {
@@ -397,9 +425,9 @@ fun TaskDetailScreen(task: Task, onBack: () -> Unit, onEdit: () -> Unit, onDelet
         topBar = {
             TopAppBar(
                 title = { Text("任务详情") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回") } },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回",tint = MaterialTheme.colorScheme.onSurface) } },
                 actions = {
-                    IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "更多") }
+                    IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "更多",tint = MaterialTheme.colorScheme.onSurface) }
                     DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                         DropdownMenuItem(text = { Text("编辑") }, onClick = { menuExpanded = false; onEdit() })
                         DropdownMenuItem(text = { Text("删除", color = Color.Red) }, onClick = { menuExpanded = false; onDelete() })
@@ -449,7 +477,10 @@ fun SettingsScreen(
     onDarkChange: (Boolean) -> Unit,
     onStartHourChange: (Int) -> Unit,
     onBgUpdate: (AppBgType, Uri?, Float, Boolean) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    // ✅ 新增这两个参数
+    onWeekDisplayChange: (Boolean) -> Unit,
+    onTermStartUpdate: (Long?) -> Unit,
 ) {
     val launcher = rememberLauncherForActivityResult(
         // 建议改用 PickVisualMedia，它更现代且专门为选图设计
@@ -461,7 +492,7 @@ fun SettingsScreen(
     }
     Scaffold(
         containerColor = Color.Transparent,
-        topBar = { TopAppBar(title = { Text("个性化设置") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回") } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)) }
+        topBar = { TopAppBar(title = { Text("个性化设置") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回",tint = MaterialTheme.colorScheme.onSurface) } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)) }
     ) { p ->
         Column(Modifier.padding(p).padding(16.dp).verticalScroll(rememberScrollState())) {
             ListItem(
@@ -492,6 +523,32 @@ fun SettingsScreen(
             Spacer(Modifier.height(16.dp))
             Text("遮罩透明度: ${(settings.maskOpacity * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurface)
             Slider(value = settings.maskOpacity, onValueChange = { onBgUpdate(settings.bgType, settings.bgUri?.let { Uri.parse(it) }, it, settings.isBlackMask) })
+            // 在 SettingsScreen 的 Column 内部添加
+            Text("学期设置", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+
+            // 1. 周数显示开关
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("显示周数", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+                Switch(checked = settings.showWeekNumber, onCheckedChange = { onWeekDisplayChange(it) })
+            }
+
+            // 2. 起始日期选择
+            val context = LocalContext.current
+            OutlinedButton(
+                onClick = {
+                    val cal = Calendar.getInstance()
+                    android.app.DatePickerDialog(context, { _, y, m, d ->
+                        val selected = Calendar.getInstance().apply { set(y, m, d, 0, 0, 0) }
+                        onTermStartUpdate(selected.timeInMillis)
+                    }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
+                },
+                Modifier.fillMaxWidth()
+            ) {
+                val dateStr = settings.termStartDate?.let {
+                    SimpleDateFormat("yyyy-MM-dd", Locale.CHINESE).format(Date(it))
+                } ?: "未设置起始日"
+                Text("设置开学日期: $dateStr")
+            }
         }
     }
 }
