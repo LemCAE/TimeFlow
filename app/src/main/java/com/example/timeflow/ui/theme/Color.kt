@@ -11,6 +11,10 @@ val MorandiOrange = Color(0xFFFFCC80)    // 暖橙色（固定任务卡片左侧
 val MorandiBlue = Color(0xFF81D4FA)      // 天蓝色（动态任务卡片左侧）
 val TimelineGray = Color(0xFFE0E0E0)     // 灰色（时间轴刻度线）
 
+//
+val HighLightCards = Color(0xFF64FFDA)
+val AddTaskControl = Color(0xFF02695B)
+
 val MorandiPalette = listOf(
     Color(0xFFE57373), Color(0xFFF06292), Color(0xFFBA68C8), Color(0xFF9575CD), // 红、粉、紫
     Color(0xFF7986CB), Color(0xFF64B5F6), Color(0xFF4FC3F7), Color(0xFF4DD0E1), // 蓝、靛

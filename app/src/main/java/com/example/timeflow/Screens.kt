@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.timeflow.ui.theme.AddTaskControl
+import com.example.timeflow.ui.theme.HighLightCards
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -34,7 +36,18 @@ fun TimeFlowScreen(
     onAddClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
-    Scaffold(containerColor = Color.Transparent,
+    // 1. 自动刷新逻辑：每分钟获取一次当前系统时间
+    var currentTime by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            currentTime = System.currentTimeMillis()
+            // 60秒延迟
+            kotlinx.coroutines.delay(60_000)
+        }
+    }
+
+    Scaffold(
+        containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
             TopAppBar(
@@ -48,7 +61,7 @@ fun TimeFlowScreen(
         floatingActionButton = {
             FloatingActionButton(
                 onClick = onAddClick,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                containerColor = AddTaskControl,
                 shape = CircleShape
             ) {
                 Icon(Icons.Default.Add, "添加任务")
@@ -56,39 +69,66 @@ fun TimeFlowScreen(
         }
     ) { p ->
         Row(Modifier.padding(p).fillMaxSize()) {
-            VerticalTimelineBar(tasks, userSettings, Modifier.weight(0.18f))
+            // 2. 将 currentTime 传给时间轴，用于绘制那条红色的指示线
+            VerticalTimelineBar(tasks, userSettings, Modifier.weight(0.18f), currentTime)
+
             LazyColumn(
                 Modifier.weight(0.82f).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(tasks) { task ->
+                    // 3. 判断当前时间是否在任务的开始和结束时间之间
+                    val isCurrentTask = currentTime in task.startTime until task.endTime
+
                     Card(
-                        modifier = Modifier.fillMaxWidth().clickable { onTaskClick(task) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onTaskClick(task) }
+                            // 4. 如果是当前任务，增加一个 2dp 的主色调边框
+                            .then(
+                                if (isCurrentTask) Modifier.border(
+                                    width = 1.dp,
+                                    color = task.taskColor.copy(alpha = 0.65f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) else Modifier
+                            ),
                         colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            // 5. 如果是当前任务，背景色稍微亮一点（PrimaryContainer）
+                            containerColor = if (isCurrentTask) {
+                                task.taskColor.copy(alpha = 0.3f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            }
                         ),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Row(Modifier.height(IntrinsicSize.Min)) {
-                            Box(Modifier.width(6.dp).fillMaxHeight().background(task.taskColor))
+                            Box(
+                                Modifier
+                                    .width(6.dp)
+                                    .fillMaxHeight()
+                                    .background(Color(task.color)) // 这里的 task.color 是 Int，转为 Color
+                            )
                             Column(Modifier.padding(16.dp)) {
                                 Text(
                                     text = task.name,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface // 这里的 onSurface 在暗色下是白色
+                                    // 6. 如果是当前任务，标题文字也使用主色调
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    // 格式化开始时间与结束时间（结束时间通过 task.endTime 获取）
                                     text = "${formatter.format(Date(task.startTime))} - ${formatter.format(Date(task.endTime))}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Text(
-                                    text = task.description, // 这里建议换成实际的描述或时间
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant // 这个颜色在暗色下是淡灰色
-                                )
+                                if (task.description.isNotEmpty()) {
+                                    Text(
+                                        text = task.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
