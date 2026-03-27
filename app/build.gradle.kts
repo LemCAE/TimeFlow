@@ -47,6 +47,28 @@ android {
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.10"
     }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+
+        // ✅ 创建或修改一个配置
+        create("beta") {
+            // 继承 release 的配置（可选）
+            initWith(getByName("release"))
+
+            // 添加包名后缀
+            applicationIdSuffix = ".beta"
+
+            // 建议给测试版改个名字，方便在手机桌面区分
+            resValue("string", "app_name", "TimeFlow Beta")
+
+            // 如果需要不同的签名，也可以在这里配置
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
 }
 
 dependencies {
