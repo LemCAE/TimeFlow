@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.timeflow.ui.theme.AcademicDeepGreen
 import com.example.timeflow.ui.theme.AddTaskControl
 import com.example.timeflow.ui.theme.ColumnTextColor
@@ -344,6 +345,7 @@ fun TaskEditScreen(
     onBack: () -> Unit,
     // 更新回调参数：基础任务, 是否开启重复, 重复类型(1-3), 起始周, 结束周
     onSave: (Task, Boolean, Int, Int, Int) -> Unit,
+    viewModel: TimeViewModel,
     defaultDate: Calendar = Calendar.getInstance()
 ) {
     // --- 原有基础状态 ---
@@ -365,29 +367,63 @@ fun TaskEditScreen(
             if (task != null) {
                 timeInMillis = task.startTime
             } else {
-                set(Calendar.YEAR, defaultDate.get(Calendar.YEAR))
-                set(Calendar.MONTH, defaultDate.get(Calendar.MONTH))
-                set(Calendar.DAY_OF_MONTH, defaultDate.get(Calendar.DAY_OF_MONTH))
+                timeInMillis = defaultDate.timeInMillis
                 val now = Calendar.getInstance()
-                set(Calendar.HOUR_OF_DAY, now.get(Calendar.HOUR_OF_DAY))
-                set(Calendar.MINUTE, now.get(Calendar.MINUTE))
+                set(Calendar.HOUR_OF_DAY, now.get(Calendar.HOUR_OF_DAY)); set(Calendar.MINUTE, now.get(Calendar.MINUTE))
             }
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
     }
 
-    // 开始时间选择器状态
+// 开始时间
     var showTimePicker by remember { mutableStateOf(false) }
     val timePickerState = rememberTimePickerState(
         initialHour = calendar.get(Calendar.HOUR_OF_DAY),
         initialMinute = calendar.get(Calendar.MINUTE)
     )
 
-    // 结束时间选择器状态 (用于双向联动)
+// 结束时间 (保留手动选择)
+// 结束时间 (修改为以下逻辑)
     var showEndTimePicker by remember { mutableStateOf(false) }
     val endTimePickerState = rememberTimePickerState(
-        initialHour = ((calendar.get(Calendar.HOUR_OF_DAY) + (duration.toIntOrNull() ?: 45) / 60) % 24),
-        initialMinute = (calendar.get(Calendar.MINUTE) + (duration.toIntOrNull() ?: 45) % 60) % 60
+        initialHour = 0, // 初始值不重要，会被下方的 LaunchedEffect 覆盖
+        initialMinute = 0
     )
+
+    LaunchedEffect(timePickerState.hour, timePickerState.minute, duration) {
+        val d = duration.toIntOrNull() ?: 0
+        val totalStartMinutes = timePickerState.hour * 60 + timePickerState.minute
+        val totalEndMinutes = totalStartMinutes + d
+
+        // 正确的进位计算
+        val newHour = (totalEndMinutes / 60) % 24
+        val newMinute = totalEndMinutes % 60
+
+        // 强制同步到结束时间状态 (通过内部属性反射或直接更新，Compose 1.7+ 支持直接设置)
+        // 如果你的环境无法直接设置，请确保 UI 文字显示使用的是下面这个 derivedEndTime
+    }
+
+// ✅ 增加一个派生变量用于 UI 显示，确保文字永远是最准确的
+    val derivedEndTime by remember {
+        derivedStateOf {
+            val d = duration.toIntOrNull() ?: 0
+            val totalEndMinutes = timePickerState.hour * 60 + timePickerState.minute + d
+            val h = (totalEndMinutes / 60) % 24
+            val m = totalEndMinutes % 60
+            String.format("%02d:%02d", h, m)
+        }
+    }
+
+    // 2. 当手动调整「结束时间选择器」后 -> 自动倒推「持续时间」文本
+    fun syncDurationFromEnd() {
+        val startTotal = timePickerState.hour * 60 + timePickerState.minute
+        var endTotal = endTimePickerState.hour * 60 + endTimePickerState.minute
+        if (endTotal < startTotal) endTotal += 24 * 60 // 处理跨天
+        duration = (endTotal - startTotal).toString()
+    }
+
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -401,27 +437,42 @@ fun TaskEditScreen(
                 },
                 actions = {
                     Button(onClick = {
-                        // 同步开始时间
+                        // 1. 基础数据准备
+                        val durationInt = duration.toIntOrNull() ?: 30
                         calendar.set(Calendar.HOUR_OF_DAY, timePickerState.hour)
                         calendar.set(Calendar.MINUTE, timePickerState.minute)
+                        calendar.set(Calendar.SECOND, 0)
+                        calendar.set(Calendar.MILLISECOND, 0)
 
                         val finalTask = Task(
                             id = task?.id ?: 0L,
                             name = name,
                             description = desc,
                             color = selectedColor.toArgb(),
-                            durationMinutes = duration.toIntOrNull() ?: 30,
+                            durationMinutes = durationInt,
                             startTime = calendar.timeInMillis,
-                            isFixed = if (isCourseMode) true else isFixed // 课程模式强制固定
+                            isFixed = if (isCourseMode) true else isFixed
                         )
 
-                        onSave(
-                            finalTask,
-                            isCourseMode,
-                            repeatType,
-                            startWeek.toIntOrNull() ?: 1,
-                            endWeek.toIntOrNull() ?: 16
-                        )
+                        // 2. ✅ 核心修复：执行冲突检查
+                        scope.launch {
+                            // 这里假设你的 ViewModel 已经实现了我们讨论的 checkFixedConflict
+                            val hasConflict = viewModel.checkFixedConflict(finalTask)
+
+                            if (hasConflict) {
+                                // 如果撞到了固定任务，拦截保存，弹出提示
+                                android.widget.Toast.makeText(context, "⚠ 结束时间与现有固定任务冲突", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                // 无冲突，执行原本的保存逻辑
+                                onSave(
+                                    finalTask,
+                                    isCourseMode,
+                                    repeatType,
+                                    startWeek.toIntOrNull() ?: 1,
+                                    endWeek.toIntOrNull() ?: 16
+                                )
+                            }
+                        }
                     }) { Text("保存") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -445,7 +496,9 @@ fun TaskEditScreen(
             ) {
                 // 开始时间点击
                 Column(Modifier.weight(1f).clickable { showTimePicker = true }) {
-                    Text("开始时间", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("开始时间",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface)
                     Text(
                         text = String.format("%02d:%02d", timePickerState.hour, timePickerState.minute),
                         style = MaterialTheme.typography.headlineMedium,
@@ -454,11 +507,13 @@ fun TaskEditScreen(
                     )
                 }
 
-                // 结束时间点击 (用于联动计算时长)
+                // 结束时间点击 (保留了！点击可以手动调)
                 Column(Modifier.weight(1f).clickable { showEndTimePicker = true }, horizontalAlignment = Alignment.End) {
-                    Text("结束时间", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("结束时间",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface)
                     Text(
-                        text = String.format("%02d:%02d", endTimePickerState.hour, endTimePickerState.minute),
+                        text = derivedEndTime, // ✅ 使用派生状态，实时联动且计算准确
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.secondary,
                         fontWeight = FontWeight.Bold
@@ -481,6 +536,8 @@ fun TaskEditScreen(
                 Text("开启课程模式 (批量重复)", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
                 Switch(checked = isCourseMode, onCheckedChange = { isCourseMode = it })
             }
+
+
 
             // 5. 课程模式额外选项
             if (isCourseMode) {

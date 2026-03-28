@@ -170,7 +170,8 @@ fun AppNavigation(
                         }
                         navController.popBackStack()
                     },
-                    defaultDate = selectedDate // 你之前传的默认日期
+                    defaultDate = selectedDate, // 你之前传的默认日期
+                    viewModel = timeViewModel
                 )
             }
 
@@ -231,7 +232,8 @@ fun AppNavigation(
                         }
                         navController.popBackStack()
                     },
-                    defaultDate = currentDate
+                    defaultDate = currentDate,
+                    viewModel = timeViewModel
                 )
             }
 

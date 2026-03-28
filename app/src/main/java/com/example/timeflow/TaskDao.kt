@@ -25,4 +25,6 @@ interface TaskDao {
     // ✅ 新增：批量删除同一组课程
     @Query("DELETE FROM task_table WHERE repeatGroupId = :groupId")
     suspend fun deleteRepeatGroup(groupId: String)
+
+
 }
