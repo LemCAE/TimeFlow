@@ -23,22 +23,25 @@ data class Task(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val name: String,
     val description: String,
-    val color: Int, // 👈 数据库存 Int 类型
+    val color: Int,
     val durationMinutes: Int,
     val startTime: Long,
-    val isFixed: Boolean
+    val isFixed: Boolean,
+
+    // --- ✅ 新增：重复与课程模式字段 ---
+    val repeatGroupId: String? = null, // 父子关联：同一批课程共享一个 UUID
+    val repeatType: Int = 0,           // 0:不重复, 1:每周, 2:单周, 3:双周
+    val startWeek: Int = 1,            // 起始周
+    val endWeek: Int = 16,             // 结束周
+    val isModifiedChild: Boolean = false // 是否被单独修改过（用于批量更新时的判定）
 ) {
-    // 辅助属性：将 Int 颜色转回 Compose 的 Color 对象
+    // 自动计算结束时间
+    val endTime: Long get() = startTime + durationMinutes * 60000L
+
     val taskColor: androidx.compose.ui.graphics.Color
         get() = androidx.compose.ui.graphics.Color(color)
-
-
-    // 自动计算结束时间（含5分钟缓冲）
     val endTimeWithBuffer: Long
         get() = startTime + (durationMinutes + 5) * 60000L
-
-    val endTime: Long
-        get() = startTime + durationMinutes * 60000L
 }
 
 // 4. 任务调整逻辑（保持不变）

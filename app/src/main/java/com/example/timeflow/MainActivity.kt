@@ -35,6 +35,7 @@ import androidx.navigation.navArgument
 import coil.compose.AsyncImage
 import android.net.Uri  // ✅ 必须添加这一行
 import android.content.Intent // 用于后续修复权限问题'
+import com.example.timeflow.TaskEditScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -154,17 +155,22 @@ fun AppNavigation(
             // 添加页
             composable("add") {
                 val selectedDate by timeViewModel.selectedDate.collectAsState()
+// 在 MainActivity.kt 的 NavHost 内部
+                val selectedTask = null
                 TaskEditScreen(
-                    task = null,
-                    defaultDate = selectedDate,
+                    task = selectedTask, // 如果是新建则为 null
                     onBack = { navController.popBackStack() },
-                    onSave = { newTask ->
-                        scope.launch {
-                            val adjustedTasks = TaskManager.adjustFollowingTasks(newTask, tasks + newTask)
-                            adjustedTasks.forEach { taskDao.insertTask(it) }
-                            navController.popBackStack()
+                    onSave = { baseTask, isRepeat, repeatType, sWeek, eWeek ->
+                        if (isRepeat) {
+                            // 如果开启了重复，调用批量保存
+                            timeViewModel.saveCourseTask(baseTask, sWeek, eWeek, repeatType)
+                        } else {
+                            // 否则，走原来的单条添加/更新逻辑
+                            timeViewModel.addTask(baseTask)
                         }
-                    }
+                        navController.popBackStack()
+                    },
+                    defaultDate = selectedDate // 你之前传的默认日期
                 )
             }
 
@@ -190,25 +196,32 @@ fun AppNavigation(
             }
 
             // 编辑页
-            composable(
-                "edit/{id}",
-                arguments = listOf(navArgument("id") { type = NavType.LongType })
-            ) { entry ->
-                val id = entry.arguments?.getLong("id") ?: 0L
-                tasks.find { it.id == id }?.let { task ->
-                    TaskEditScreen(
-                        task = task,
-                        onBack = { navController.popBackStack() },
-                        onSave = { updated ->
-                            scope.launch {
-                                val newTaskList = tasks.map { if (it.id == updated.id) updated else it }
-                                val adjustedTasks = TaskManager.adjustFollowingTasks(updated, newTaskList)
-                                adjustedTasks.forEach { taskDao.insertTask(it) }
-                                navController.popBackStack()
+            composable("task_edit?taskId={taskId}") { backStackEntry ->
+                val taskId = backStackEntry.arguments?.getLong("taskId") ?: -1L
+
+                // 直接复用传进来的 tasks 和 timeViewModel，不要在这里重新 viewModel()
+                val selectedTask = tasks.find { it.id == taskId }
+                val currentDate by timeViewModel.selectedDate.collectAsState()
+
+                TaskEditScreen(
+                    task = selectedTask,
+                    onBack = { navController.popBackStack() },
+                    onSave = { task, isRepeat, rType, sWeek, eWeek ->
+                        // ✅ 直接使用 timeViewModel
+                        if (isRepeat) {
+                            timeViewModel.saveCourseTask(task, sWeek, eWeek, rType)
+                        } else {
+                            // 如果是新任务调 addTask，如果是编辑旧任务你可以调你原本写好的 updateTask
+                            if (task.id == 0L) {
+                                timeViewModel.addTask(task)
+                            } else {
+                                //timeViewModel.updateTask(task) // 前提是你原本有写这个方法
                             }
                         }
-                    )
-                }
+                        navController.popBackStack()
+                    },
+                    defaultDate = currentDate
+                )
             }
 
             // 设置页

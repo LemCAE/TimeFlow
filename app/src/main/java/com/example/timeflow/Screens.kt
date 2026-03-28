@@ -164,6 +164,8 @@ fun TimeFlowScreen(
     val initialPage = 10000
     val pagerState = rememberPagerState(initialPage = initialPage) { 20000 }
 
+
+
     // 2. 联动逻辑：滑动翻页时更新标题日期
     LaunchedEffect(pagerState.currentPage) {
         val calendar = Calendar.getInstance().apply {
@@ -301,58 +303,89 @@ fun TimeFlowScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TaskEditScreen(task: Task?, onBack: () -> Unit, onSave: (Task) -> Unit,defaultDate: Calendar = Calendar.getInstance()) {
+fun TaskEditScreen(
+    task: Task?,
+    onBack: () -> Unit,
+    // 更新回调参数：基础任务, 是否开启重复, 重复类型(1-3), 起始周, 结束周
+    onSave: (Task, Boolean, Int, Int, Int) -> Unit,
+    defaultDate: Calendar = Calendar.getInstance()
+) {
+    // --- 原有基础状态 ---
     var name by remember { mutableStateOf(task?.name ?: "") }
     var desc by remember { mutableStateOf(task?.description ?: "") }
     var selectedColor by remember { mutableStateOf(task?.taskColor ?: MorandiPalette[0]) }
     var duration by remember { mutableStateOf(task?.durationMinutes?.toString() ?: "45") }
     var isFixed by remember { mutableStateOf(task?.isFixed ?: false) }
 
+    // --- 新增：课程重复模式状态 ---
+    var isCourseMode by remember { mutableStateOf(false) }
+    var repeatType by remember { mutableStateOf(1) } // 1:每周, 2:单周, 3:双周
+    var startWeek by remember { mutableStateOf("1") }
+    var endWeek by remember { mutableStateOf("16") }
+
+    // --- 时间处理逻辑 ---
     val calendar = remember {
         Calendar.getInstance().apply {
             if (task != null) {
                 timeInMillis = task.startTime
             } else {
-                // 使用选中页面的 年/月/日
                 set(Calendar.YEAR, defaultDate.get(Calendar.YEAR))
                 set(Calendar.MONTH, defaultDate.get(Calendar.MONTH))
                 set(Calendar.DAY_OF_MONTH, defaultDate.get(Calendar.DAY_OF_MONTH))
-                // 小时和分钟可以保留当前系统时间，或者设为默认起始小时
                 val now = Calendar.getInstance()
                 set(Calendar.HOUR_OF_DAY, now.get(Calendar.HOUR_OF_DAY))
                 set(Calendar.MINUTE, now.get(Calendar.MINUTE))
             }
         }
     }
+
+    // 开始时间选择器状态
     var showTimePicker by remember { mutableStateOf(false) }
     val timePickerState = rememberTimePickerState(
         initialHour = calendar.get(Calendar.HOUR_OF_DAY),
         initialMinute = calendar.get(Calendar.MINUTE)
     )
 
+    // 结束时间选择器状态 (用于双向联动)
+    var showEndTimePicker by remember { mutableStateOf(false) }
+    val endTimePickerState = rememberTimePickerState(
+        initialHour = ((calendar.get(Calendar.HOUR_OF_DAY) + (duration.toIntOrNull() ?: 45) / 60) % 24),
+        initialMinute = (calendar.get(Calendar.MINUTE) + (duration.toIntOrNull() ?: 45) % 60) % 60
+    )
+
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = {
-                    Text("TimeFlow", color = MaterialTheme.colorScheme.onSurface)
+                title = { Text("TimeFlow", color = MaterialTheme.colorScheme.onSurface) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.Close, "取消", tint = MaterialTheme.colorScheme.onSurface)
+                    }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.Close, "取消",tint = MaterialTheme.colorScheme.onSurface) } },
-// Screens.kt 内部的 onSave 点击事件
                 actions = {
                     Button(onClick = {
+                        // 同步开始时间
                         calendar.set(Calendar.HOUR_OF_DAY, timePickerState.hour)
                         calendar.set(Calendar.MINUTE, timePickerState.minute)
 
-                        onSave(Task(
-                            id = task?.id ?: 0L,              // 👈 确保 id 是 Long
+                        val finalTask = Task(
+                            id = task?.id ?: 0L,
                             name = name,
                             description = desc,
-                            color = selectedColor.toArgb(),   // ✅ 关键：参数名必须是 color
+                            color = selectedColor.toArgb(),
                             durationMinutes = duration.toIntOrNull() ?: 30,
                             startTime = calendar.timeInMillis,
-                            isFixed = isFixed
-                        ))
+                            isFixed = if (isCourseMode) true else isFixed // 课程模式强制固定
+                        )
+
+                        onSave(
+                            finalTask,
+                            isCourseMode,
+                            repeatType,
+                            startWeek.toIntOrNull() ?: 1,
+                            endWeek.toIntOrNull() ?: 16
+                        )
                     }) { Text("保存") }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -364,37 +397,101 @@ fun TaskEditScreen(task: Task?, onBack: () -> Unit, onSave: (Task) -> Unit,defau
         }
     ) { p ->
         Column(Modifier.padding(p).padding(16.dp).verticalScroll(rememberScrollState())) {
+            // 1. 任务名
             OutlinedTextField(name, { name = it }, label = { Text("任务名") }, modifier = Modifier.fillMaxWidth())
+
             Spacer(Modifier.height(16.dp))
-            OutlinedTextField(duration, { duration = it }, label = { Text("持续时间 (分钟)") }, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(24.dp))
+
+            // 2. 时间选择与联动展示
             Row(
-                Modifier.fillMaxWidth().clickable { showTimePicker = true },
-                verticalAlignment = Alignment.CenterVertically,
+                Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("开始时间", color = MaterialTheme.colorScheme.onSurface)
+                // 开始时间点击
+                Column(Modifier.weight(1f).clickable { showTimePicker = true }) {
+                    Text("开始时间", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = String.format("%02d:%02d", timePickerState.hour, timePickerState.minute),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
 
-                // ✅ 关键修改：直接从 timePickerState 获取小时和分钟进行显示
-                // 这样只要你拨动时间选择器，这里的文字就会实时刷新
-                Text(
-                    text = String.format("%02d:%02d", timePickerState.hour, timePickerState.minute),
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
+                // 结束时间点击 (用于联动计算时长)
+                Column(Modifier.weight(1f).clickable { showEndTimePicker = true }, horizontalAlignment = Alignment.End) {
+                    Text("结束时间", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = String.format("%02d:%02d", endTimePickerState.hour, endTimePickerState.minute),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.secondary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
+
+            // 3. 持续时间输入
+            OutlinedTextField(
+                value = duration,
+                onValueChange = { duration = it },
+                label = { Text("持续时间 (分钟)") },
+                modifier = Modifier.fillMaxWidth()
+            )
+
             Spacer(Modifier.height(24.dp))
+
+            // 4. 课程模式 Switch
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text("开启课程模式 (批量重复)", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
+                Switch(checked = isCourseMode, onCheckedChange = { isCourseMode = it })
+            }
+
+            // 5. 课程模式额外选项
+            if (isCourseMode) {
+                Spacer(Modifier.height(16.dp))
+                Text("重复周期", style = MaterialTheme.typography.labelSmall)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    val options = listOf("每周", "单周", "双周")
+                    options.forEachIndexed { index, label ->
+                        SegmentedButton(
+                            selected = repeatType == index + 1,
+                            onClick = { repeatType = index + 1 },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = 3)
+                        ) { Text(label) }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    OutlinedTextField(startWeek, { startWeek = it }, label = { Text("起始周") }, modifier = Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedTextField(endWeek, { endWeek = it }, label = { Text("结束周") }, modifier = Modifier.weight(1f))
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            // 6. 任务属性 (原有功能)
             Text("任务属性", color = MaterialTheme.colorScheme.onSurface)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                 SegmentedButton(selected = !isFixed, onClick = { isFixed = false }, shape = RoundedCornerShape(8.dp)) { Text("动态") }
                 SegmentedButton(selected = isFixed, onClick = { isFixed = true }, shape = RoundedCornerShape(8.dp)) { Text("固定") }
             }
+
             Spacer(Modifier.height(24.dp))
+
+            // 7. 备注详情 (原有功能)
             OutlinedTextField(desc, { desc = it }, label = { Text("备注详情") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+
             Spacer(Modifier.height(24.dp))
+
+            // 8. 配色方案 (原有功能)
             Text("配色方案", color = MaterialTheme.colorScheme.onSurface)
             Box(Modifier.height(115.dp).padding(top = 12.dp)) {
-                LazyVerticalGrid(columns = GridCells.Fixed(8), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(8),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     items(MorandiPalette) { color ->
                         Box(
                             Modifier.aspectRatio(1f).background(color, CircleShape)
@@ -406,6 +503,10 @@ fun TaskEditScreen(task: Task?, onBack: () -> Unit, onSave: (Task) -> Unit,defau
             }
         }
     }
+
+    // --- 弹窗逻辑 ---
+
+    // 开始时间选择弹窗
     if (showTimePicker) {
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
@@ -413,8 +514,28 @@ fun TaskEditScreen(task: Task?, onBack: () -> Unit, onSave: (Task) -> Unit,defau
             text = { TimePicker(state = timePickerState) }
         )
     }
-}
 
+    // 结束时间选择弹窗 (联动逻辑核心)
+    if (showEndTimePicker) {
+        AlertDialog(
+            onDismissRequest = { showEndTimePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    val startTotal = timePickerState.hour * 60 + timePickerState.minute
+                    var endTotal = endTimePickerState.hour * 60 + endTimePickerState.minute
+
+                    // 跨天处理：如果结束时间小于开始时间，视为第二天
+                    if (endTotal < startTotal) endTotal += 24 * 60
+
+                    // 反向计算时长并更新 duration 文字
+                    duration = (endTotal - startTotal).toString()
+                    showEndTimePicker = false
+                }) { Text("确定") }
+            },
+            text = { TimePicker(state = endTimePickerState) }
+        )
+    }
+}
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TaskDetailScreen(task: Task, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
