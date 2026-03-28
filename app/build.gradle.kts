@@ -53,7 +53,10 @@ android {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
-
+        getByName("debug") {
+            resValue("string", "app_name", "TimeFlow Dev")
+            applicationIdSuffix = ".debug"
+        }
         // ✅ 创建或修改一个配置
         create("beta") {
             // 继承 release 的配置（可选）

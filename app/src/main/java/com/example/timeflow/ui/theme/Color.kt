@@ -14,6 +14,8 @@ val TimelineGray = Color(0xFFE0E0E0)     // 灰色（时间轴刻度线）
 //
 val HighLightCards = Color(0xFF64FFDA)
 val AddTaskControl = Color(0xFF02695B)
+val ColumnTextColor = Color(0xFF3FCEBB)
+
 
 val SecondaryTextGray = Color(0xFF757575) // 用于显示周数等次要信息
 

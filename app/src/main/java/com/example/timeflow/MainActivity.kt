@@ -155,7 +155,7 @@ fun AppNavigation(
             // 添加页
             composable("add") {
                 val selectedDate by timeViewModel.selectedDate.collectAsState()
-// 在 MainActivity.kt 的 NavHost 内部
+                // 在 MainActivity.kt 的 NavHost 内部
                 val selectedTask = null
                 TaskEditScreen(
                     task = selectedTask, // 如果是新建则为 null
@@ -174,20 +174,26 @@ fun AppNavigation(
                 )
             }
 
-            // 详情页
+// 1. 详情页
             composable(
                 "detail/{id}",
                 arguments = listOf(navArgument("id") { type = NavType.LongType })
             ) { entry ->
                 val id = entry.arguments?.getLong("id") ?: 0L
-                tasks.find { it.id == id }?.let { task ->
+                // 注意：这里的 tasks 应该是通过 collectAsState 获取的 List<Task>
+                val task = tasks.find { it.id == id }
+
+                if (task != null) {
                     TaskDetailScreen(
                         task = task,
                         onBack = { navController.popBackStack() },
-                        onEdit = { navController.navigate("edit/${task.id}") },
+                        onEdit = { taskId ->
+                            // ✅ 统一路由：跳转到 task_edit 并携带查询参数
+                            navController.navigate("task_edit?taskId=$taskId")
+                        },
                         onDelete = {
                             scope.launch {
-                                taskDao.deleteTask(task)
+                                timeViewModel.deleteTask(task) // 建议通过 viewModel 删除
                                 navController.popBackStack()
                             }
                         }
@@ -195,11 +201,17 @@ fun AppNavigation(
                 }
             }
 
-            // 编辑页
-            composable("task_edit?taskId={taskId}") { backStackEntry ->
+// 2. 编辑页 (确保支持可选参数 taskId)
+            composable(
+                route = "task_edit?taskId={taskId}",
+                arguments = listOf(
+                    navArgument("taskId") {
+                        type = NavType.LongType
+                        defaultValue = -1L // ✅ 设置默认值，防止新建任务时报错
+                    }
+                )
+            ) { backStackEntry ->
                 val taskId = backStackEntry.arguments?.getLong("taskId") ?: -1L
-
-                // 直接复用传进来的 tasks 和 timeViewModel，不要在这里重新 viewModel()
                 val selectedTask = tasks.find { it.id == taskId }
                 val currentDate by timeViewModel.selectedDate.collectAsState()
 
@@ -207,15 +219,14 @@ fun AppNavigation(
                     task = selectedTask,
                     onBack = { navController.popBackStack() },
                     onSave = { task, isRepeat, rType, sWeek, eWeek ->
-                        // ✅ 直接使用 timeViewModel
                         if (isRepeat) {
                             timeViewModel.saveCourseTask(task, sWeek, eWeek, rType)
                         } else {
-                            // 如果是新任务调 addTask，如果是编辑旧任务你可以调你原本写好的 updateTask
+                            // 根据 ID 判断是更新还是新增
                             if (task.id == 0L) {
                                 timeViewModel.addTask(task)
                             } else {
-                                //timeViewModel.updateTask(task) // 前提是你原本有写这个方法
+                                timeViewModel.updateTask(task)
                             }
                         }
                         navController.popBackStack()
@@ -225,7 +236,6 @@ fun AppNavigation(
             }
 
             // 设置页
-// MainActivity.kt 里的 AppNavigation 内部
             composable("settings") {
                 val context = LocalContext.current // ✅ 获取 Context 用于申请权限
                 SettingsScreen(

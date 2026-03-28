@@ -26,31 +26,53 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.timeflow.ui.theme.AcademicDeepGreen
 import com.example.timeflow.ui.theme.AddTaskControl
+import com.example.timeflow.ui.theme.ColumnTextColor
 import com.example.timeflow.ui.theme.HighLightCards
 import com.example.timeflow.ui.theme.SecondaryTextGray
 import com.example.timeflow.ui.viewmodel.TimeViewModel
 import java.text.SimpleDateFormat
 import java.util.*
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.launch
+import java.time.DayOfWeek
+import java.util.Calendar
 
 val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
 // 建议写在 TimeFlowHeader 附近
+
+
 fun getWeekString(current: Calendar, startTimestamp: Long?): String {
     if (startTimestamp == null) return ""
 
-    // 将起始时间对齐到那一周的周一凌晨
-    val startCal = Calendar.getInstance().apply {
-        timeInMillis = startTimestamp
-        set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
-        set(Calendar.HOUR_OF_DAY, 0)
+    val zone = ZoneId.systemDefault()
+
+    // 1. 获取开学日
+    val selectedStartDate = Instant.ofEpochMilli(startTimestamp)
+        .atZone(zone)
+        .toLocalDate()
+
+    // 2. 基准周一
+    val baseMonday = selectedStartDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
+    // 3. 当前日
+    val currentDate = Instant.ofEpochMilli(current.timeInMillis)
+        .atZone(zone)
+        .toLocalDate()
+
+    // 4. 计算天数差
+    val diffDays = ChronoUnit.DAYS.between(baseMonday, currentDate)
+
+    // ✅ 修复：只有当“当前日期”在“开学日期”之前时，才显示开学前
+    // 如果 currentDate == selectedStartDate，isBefore 会返回 false，从而正确进入 else
+    return if (currentDate.isBefore(selectedStartDate)) {
+        "开学前"
+    } else {
+        "第 ${(diffDays / 7) + 1} 周"
     }
-
-    val diffMillis = current.timeInMillis - startCal.timeInMillis
-    if (diffMillis < 0) return "开学前"
-
-    val weeks = (diffMillis / (7 * 24 * 3600000L)).toInt() + 1
-    return "第 $weeks 周"
 }
-
 
 @Composable
 fun TimeFlowHeader(
@@ -65,17 +87,8 @@ fun TimeFlowHeader(
     val dateFormat = SimpleDateFormat("M月d日 EEEE", Locale.CHINESE)
     val timeFormat = SimpleDateFormat("HH:mm", Locale.CHINESE)
 
-    // ✅ 周数计算逻辑（统一放在这里或调用 getWeekString）
     val weekString = termStartDate?.let { start ->
-        // 克隆一份防止修改原对象
-        val s = start.clone() as Calendar
-        // 强制对齐到周一基准（可选，视你学校习惯而定）
-        s.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
-        s.set(Calendar.HOUR_OF_DAY, 0)
-
-        val diff = selectedDate.timeInMillis - s.timeInMillis
-        val weeks = (diff / (7 * 24 * 3600000L)).toInt() + 1
-        if (weeks >= 1) "第 $weeks 周" else "开学前"
+        getWeekString(selectedDate, start.timeInMillis)
     } ?: ""
 
     Row(
@@ -154,21 +167,27 @@ fun TimeFlowScreen(
     userSettings: UserSettings,
     viewModel: TimeViewModel,
     onTaskClick: (Task) -> Unit,
-    onAddClick: () -> Unit, // 👈 确保这个回调被正确触发
+    onAddClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
+    // ✅ 修复点 1：定义 scope，用于在点击事件中启动协程
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val selectedDate by viewModel.selectedDate.collectAsState()
     val currentTime by viewModel.currentTime.collectAsState()
 
-    // 1. Pager 状态：设置 20000 页，初始在中间
     val initialPage = 10000
     val pagerState = rememberPagerState(initialPage = initialPage) { 20000 }
 
+    val anchorDate = remember { Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }}
 
-
-    // 2. 联动逻辑：滑动翻页时更新标题日期
     LaunchedEffect(pagerState.currentPage) {
-        val calendar = Calendar.getInstance().apply {
+        val calendar = (anchorDate.clone() as Calendar).apply {
             add(Calendar.DAY_OF_YEAR, pagerState.currentPage - initialPage)
         }
         viewModel.updateSelectedDate(calendar)
@@ -183,61 +202,78 @@ fun TimeFlowScreen(
         topBar = {
             TimeFlowHeader(
                 selectedDate = selectedDate,
-                // ✅ 修复：这里直接传我们上面刚转换好的 Calendar 对象
                 termStartDate = termStartCalendar,
-
                 showRealTime = userSettings.showRealTime,
-                showWeekNumber = userSettings.showWeekNumber, // 👈 现在这里不会报 Type mismatch 了
+                showWeekNumber = userSettings.showWeekNumber,
                 currentTime = currentTime,
                 onSettingsClick = onSettingsClick,
-                onTitleClick = { /* 日历逻辑 */ }
+                onTitleClick = {
+                    val current = Calendar.getInstance()
+                    android.app.DatePickerDialog(
+                        context,
+                        { _, year, month, day ->
+                            val targetDate = Calendar.getInstance().apply {
+                                // ✅ 修复点 2：Calendar.set 最多接受 6 个参数 (year, month, date, hourOfDay, minute, second)
+                                // 毫秒必须单独设置
+                                set(year, month, day, 0, 0, 0)
+                                set(Calendar.MILLISECOND, 0)
+                            }
+                            val offset = getDaysBetween(anchorDate, targetDate)
+
+                            // ✅ 修复点 3：scrollToPage 是 suspend 函数，必须在 scope.launch 中调用
+                            scope.launch {
+                                pagerState.scrollToPage(initialPage + offset)
+                            }
+                        },
+                        current.get(Calendar.YEAR),
+                        current.get(Calendar.MONTH),
+                        current.get(Calendar.DAY_OF_MONTH)
+                    ).show()
+                }
             )
         },
         floatingActionButton = {
             FloatingActionButton(
-                onClick = onAddClick, // 👈 修复闪退：确保这里调用了传入的点击事件
-                containerColor = AddTaskControl, // 使用你定义的颜色
+                onClick = onAddClick,
+                containerColor = AddTaskControl,
                 shape = CircleShape
             ) {
                 Icon(Icons.Default.Add, "添加任务")
             }
         }
     ) { p ->
-        // 3. 页面主体：无限滑动的 Pager
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.padding(p).fillMaxSize()
+            modifier = Modifier
+                .padding(p)
+                .fillMaxSize()
         ) { pageIndex ->
-            // 1. 计算当前页代表的具体日期
-            val dateOfPage = Calendar.getInstance().apply {
+            val dateOfPage = (anchorDate.clone() as Calendar).apply {
                 add(Calendar.DAY_OF_YEAR, pageIndex - initialPage)
             }
 
-            // 2. 数据过滤：只显示属于该日期的任务
             val tasksForDay = tasks.filter { task ->
                 val taskCal = Calendar.getInstance().apply { timeInMillis = task.startTime }
                 taskCal.get(Calendar.YEAR) == dateOfPage.get(Calendar.YEAR) &&
                         taskCal.get(Calendar.DAY_OF_YEAR) == dateOfPage.get(Calendar.DAY_OF_YEAR)
             }
 
-            // 3. 渲染单日内容
             Row(Modifier.fillMaxSize()) {
-                // ✅ 核心修改：传入 pageDate
-                // 这样时间轴才知道这一页是“哪一天”，从而正确计算任务的 Y 轴高度
                 VerticalTimelineBar(
                     tasks = tasksForDay,
                     userSettings = userSettings,
                     modifier = Modifier.weight(0.1f),
                     currentTime = currentTime,
-                    pageDate = dateOfPage // 👈 加上这一行
+                    pageDate = dateOfPage
                 )
 
                 LazyColumn(
-                    Modifier.weight(0.82f).padding(5.dp),
+                    Modifier
+                        .weight(0.82f)
+                        .padding(5.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     items(tasksForDay) { task ->
-                        // 判断逻辑保持不变
                         val isToday = dateOfPage.get(Calendar.DAY_OF_YEAR) == Calendar.getInstance().get(Calendar.DAY_OF_YEAR) &&
                                 dateOfPage.get(Calendar.YEAR) == Calendar.getInstance().get(Calendar.YEAR)
 
@@ -263,7 +299,6 @@ fun TimeFlowScreen(
                             ),
                             shape = RoundedCornerShape(12.dp)
                         ) {
-                            // ... 内部 Row 和 Column 逻辑保持不变 ...
                             Row(Modifier.height(IntrinsicSize.Min)) {
                                 Box(
                                     Modifier
@@ -285,9 +320,10 @@ fun TimeFlowScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                     if (task.description.isNotEmpty()) {
+                                        Spacer(Modifier.height(4.dp))
                                         Text(
                                             text = task.description,
-                                            style = MaterialTheme.typography.bodySmall ,
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -413,7 +449,7 @@ fun TaskEditScreen(
                     Text(
                         text = String.format("%02d:%02d", timePickerState.hour, timePickerState.minute),
                         style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = ColumnTextColor,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -538,20 +574,47 @@ fun TaskEditScreen(
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TaskDetailScreen(task: Task, onBack: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+fun TaskDetailScreen(
+    task: Task,
+    onBack: () -> Unit,
+    onEdit: (Long) -> Unit, // ✅ 修改：增加 Long 参数，用于传递任务 ID
+    onDelete: () -> Unit
+) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+    val formatter = SimpleDateFormat("HH:mm", Locale.CHINESE) // 建议统一用 CHINESE
+
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
-                title = { Text("任务详情") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "返回",tint = MaterialTheme.colorScheme.onSurface) } },
+                title = { Text("任务详情", color = MaterialTheme.colorScheme.onSurface) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, "返回", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                },
                 actions = {
-                    IconButton(onClick = { menuExpanded = true }) { Icon(Icons.Default.MoreVert, "更多",tint = MaterialTheme.colorScheme.onSurface) }
-                    DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                        DropdownMenuItem(text = { Text("编辑") }, onClick = { menuExpanded = false; onEdit() })
-                        DropdownMenuItem(text = { Text("删除", color = Color.Red) }, onClick = { menuExpanded = false; onDelete() })
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Default.MoreVert, "更多", tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("编辑") },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit(task.id) // ✅ 修改：点击时把 task.id 传出去
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除", color = Color.Red) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            }
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
@@ -559,15 +622,22 @@ fun TaskDetailScreen(task: Task, onBack: () -> Unit, onEdit: () -> Unit, onDelet
         }
     ) { p ->
         Column(Modifier.padding(p).fillMaxSize().padding(24.dp)) {
+            // 顶部颜色条
             Box(Modifier.size(40.dp, 4.dp).background(task.taskColor, CircleShape))
+
             Spacer(Modifier.height(16.dp))
+
+            // 任务标题
             Text(
                 text = task.name,
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface // 👈 确保任务名变白
+                color = MaterialTheme.colorScheme.onSurface
             )
+
             Spacer(Modifier.height(32.dp))
+
+            // 详情条目
             DetailItem("预计时间", "${formatter.format(Date(task.startTime))} - ${formatter.format(Date(task.endTime))}")
             DetailItem("备注详情", task.description.ifBlank { "无备注" })
             DetailItem("任务属性", if (task.isFixed) "固定" else "动态")
@@ -638,14 +708,14 @@ fun SettingsScreen(
             if (settings.bgType == AppBgType.IMAGE) {
                 // ✅ 关键修改：将 "image/*" 改为 arrayOf("image/*")
                 OutlinedButton(onClick = { launcher.launch(arrayOf("image/*")) }, Modifier.fillMaxWidth()) {
-                    Text("更换背景图")
+                    Text("更换背景图", color = ColumnTextColor)
                 }
             }
             Spacer(Modifier.height(16.dp))
             Text("遮罩透明度: ${(settings.maskOpacity * 100).toInt()}%", color = MaterialTheme.colorScheme.onSurface)
             Slider(value = settings.maskOpacity, onValueChange = { onBgUpdate(settings.bgType, settings.bgUri?.let { Uri.parse(it) }, it, settings.isBlackMask) })
             // 在 SettingsScreen 的 Column 内部添加
-            Text("学期设置", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Text("学期设置", style = MaterialTheme.typography.titleSmall, color = ColumnTextColor)
 
             // 1. 周数显示开关
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -659,7 +729,10 @@ fun SettingsScreen(
                 onClick = {
                     val cal = Calendar.getInstance()
                     android.app.DatePickerDialog(context, { _, y, m, d ->
-                        val selected = Calendar.getInstance().apply { set(y, m, d, 0, 0, 0) }
+                        val selected = Calendar.getInstance().apply {
+                            clear()
+                            set(y, m, d)
+                        }
                         onTermStartUpdate(selected.timeInMillis)
                     }, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), cal.get(Calendar.DAY_OF_MONTH)).show()
                 },
@@ -668,8 +741,21 @@ fun SettingsScreen(
                 val dateStr = settings.termStartDate?.let {
                     SimpleDateFormat("yyyy-MM-dd", Locale.CHINESE).format(Date(it))
                 } ?: "未设置起始日"
-                Text("设置开学日期: $dateStr")
+                Text("设置开学日期: $dateStr", color = ColumnTextColor)
             }
         }
     }
+}
+
+
+// 计算两个日期之间相隔的天数
+fun getDaysBetween(start: Calendar, end: Calendar): Int {
+    val startClone = (start.clone() as Calendar).apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }
+    val endClone = (end.clone() as Calendar).apply {
+        set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }
+    val diff = endClone.timeInMillis - startClone.timeInMillis
+    return (diff / (24 * 60 * 60 * 1000)).toInt()
 }

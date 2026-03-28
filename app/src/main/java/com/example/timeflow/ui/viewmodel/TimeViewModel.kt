@@ -96,4 +96,16 @@ class TimeViewModel(
             taskDao.insertTasks(tasksToInsert)
         }
     }
+
+    fun updateTask(task: Task) {
+        viewModelScope.launch { taskDao.updateTask(task) }
+    }
+
+    fun deleteTask(task: Task) {
+        viewModelScope.launch {
+            // 假设你在构造函数里已经拿到了 taskDao 或者是通过数据库实例获取
+            // 如果你的 ViewModel 还没有 taskDao，参考下方的构造说明
+            taskDao.deleteTask(task)
+        }
+    }
 }
